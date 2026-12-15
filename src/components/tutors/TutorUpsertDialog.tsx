@@ -51,11 +51,14 @@ export default function TutorUpsertDialog({
   open,
   onOpenChange,
   initial,
+  defaults,
   onSaved,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   initial: Tutor | null;
+  /** Cadastro novo que já chega com nome e telefone (balcão). */
+  defaults?: { name: string; phone: string } | null;
   onSaved: (id: string) => void;
 }) {
   const { profile, user } = useAuth();
@@ -81,8 +84,8 @@ export default function TutorUpsertDialog({
   useEffect(() => {
     if (!open) return;
     form.reset({
-      name: initial?.name ?? "",
-      phone1: initial?.phone1 ?? "",
+      name: initial?.name ?? defaults?.name ?? "",
+      phone1: initial?.phone1 ?? defaults?.phone ?? "",
       phone2: initial?.phone2 ?? "",
       street: initial?.street ?? "",
       number: initial?.number ?? "",

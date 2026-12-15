@@ -11,7 +11,7 @@ export function RequireAuth({ children }: PropsWithChildren) {
   if (loading) return <>{children}</>;
 
   if (!user) {
-    return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
+    return <Navigate to="/login" replace state={{ from: location.pathname + location.search + location.hash }} />;
   }
   return <>{children}</>;
 }

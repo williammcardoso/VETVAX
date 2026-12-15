@@ -27,6 +27,8 @@ import PageHeader from "@/components/layout/PageHeader";
 import FormSection from "@/components/vetvax/FormSection";
 import SummaryCard from "@/components/vetvax/SummaryCard";
 import ActionButton from "@/components/vetvax/ActionButton";
+import { CounterBookingNotice, useCounterTutors } from "@/components/vetvax/CounterBookingNotice";
+import { parseCounterBooking, pickDueReminder } from "@/lib/counterBooking";
 import FutureRemindersField, { type FutureReminderRow } from "@/components/vetvax/FutureRemindersField";
 
 const itemSchema = z.object({
@@ -52,6 +54,33 @@ function useQueryParam(name: string) {
   return useMemo(() => new URLSearchParams(search).get(name), [search, name]);
 }
 
+const BLANK_ITEM = { catalog_item_id: "", quantity: 1, pet_id: null, free_description: null };
+
+/** Item do catálogo pelo nome escrito no lembrete ou no balcão. */
+function findCatalogItem(list: CatalogItem[], name: string | null) {
+  const target = normalizeSearchText(name);
+  if (!target) return undefined;
+  const exact = list.find((c) => normalizeSearchText(c.name) === target);
+  if (exact) return exact;
+
+  // Old imported reminders use another spelling ("V8 - IMPORTADA" vs "Vacina V8 (IMPORTADA)"):
+  // compare word by word and take the catalog item that has all the words with the fewest extras.
+  const words = (s: string | null) => normalizeSearchText(s).split(/[^a-z0-9]+/).filter(Boolean);
+  const targetWords = words(name);
+  let best: (typeof list)[number] | undefined;
+  let bestExtra = Infinity;
+  for (const c of list) {
+    const cWords = words(c.name);
+    if (!targetWords.every((w) => cWords.includes(w))) continue;
+    const extra = cWords.length - targetWords.length;
+    if (extra < bestExtra) {
+      best = c;
+      bestExtra = extra;
+    }
+  }
+  return best ?? list.find((c) => normalizeSearchText(c.name).includes(target) || target.includes(normalizeSearchText(c.name)));
+}
+
 export default function VaccinationNew() {
   const nav = useNavigate();
   // Screen that opened this form (e.g. the filtered reminders list): saving or cancelling returns there.
@@ -59,6 +88,26 @@ export default function VaccinationNew() {
   const backTo = typeof returnTo === "string" && returnTo.startsWith("/") && !returnTo.startsWith("//") ? returnTo : "/dashboard";
   const tutorParam = useQueryParam("tutor");
   const resolveReminderParam = useQueryParam("resolveReminder");
+  // Aberto pelo VetFlow ("Atendido · VetVAX"): telefone, nome e vacina do agendamento do balcão.
+  const { hash } = useLocation();
+  const counter = useMemo(() => parseCounterBooking(hash), [hash]);
+  const counterSearch = useCounterTutors(counter);
+  const [counterTutor, setCounterTutor] = useState<string | null>(null);
+  const dueReminder = useQuery({
+    queryKey: ["vaccination", "dueReminder", counterTutor],
+    enabled: !!counterTutor,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("reminders")
+        .select("id, due_date")
+        .eq("tutor_id", counterTutor!)
+        .eq("status", "ATIVO")
+        .eq("is_active", true);
+      if (error) throw error;
+      return pickDueReminder((data ?? []) as { id: string; due_date: string }[], dayjs().format("YYYY-MM-DD"));
+    },
+  });
+  const reminderId = resolveReminderParam ?? dueReminder.data?.id ?? null;
 
   const [openNewTutor, setOpenNewTutor] = useState(false);
   const { shakeClass, trigger: shakeSubmit } = useShake();
@@ -85,7 +134,7 @@ export default function VaccinationNew() {
       applied_date: dayjs().format("YYYY-MM-DD"),
       notes: "",
       separate_by_pet: false,
-      items: [{ catalog_item_id: "", quantity: 1, pet_id: null, free_description: null }],
+      items: [BLANK_ITEM],
     },
   });
 
@@ -117,11 +166,11 @@ export default function VaccinationNew() {
 
   type PrefillReminder = { id: string; tutor_id: string; due_date: string; item_name: string | null; quantity: number | null; pet_id: string | null; pet: { name: string } | null };
   const reminderPrefill = useQuery({
-    queryKey: ["vaccination", "prefill", resolveReminderParam],
-    enabled: !!resolveReminderParam,
+    queryKey: ["vaccination", "prefill", reminderId],
+    enabled: !!reminderId,
     queryFn: async () => {
       const cols = "id, tutor_id, due_date, item_name, quantity, pet_id, pet:pets(name)";
-      const { data: main, error } = await supabase.from("reminders").select(cols).eq("id", resolveReminderParam!).maybeSingle();
+      const { data: main, error } = await supabase.from("reminders").select(cols).eq("id", reminderId!).maybeSingle();
       if (error) throw error;
       if (!main) return [] as PrefillReminder[];
       const m = main as unknown as PrefillReminder;
@@ -148,33 +197,8 @@ export default function VaccinationNew() {
     if (!reminders || reminders.length === 0 || !catalog.data) return;
     prefilledRef.current = true;
 
-    const findCatalog = (name: string | null) => {
-      const target = normalizeSearchText(name);
-      if (!target) return undefined;
-      const list = catalog.data ?? [];
-      const exact = list.find((c) => normalizeSearchText(c.name) === target);
-      if (exact) return exact;
-
-      // Old imported reminders use another spelling ("V8 - IMPORTADA" vs "Vacina V8 (IMPORTADA)"):
-      // compare word by word and take the catalog item that has all the words with the fewest extras.
-      const words = (s: string | null) => normalizeSearchText(s).split(/[^a-z0-9]+/).filter(Boolean);
-      const targetWords = words(name);
-      let best: (typeof list)[number] | undefined;
-      let bestExtra = Infinity;
-      for (const c of list) {
-        const cWords = words(c.name);
-        if (!targetWords.every((w) => cWords.includes(w))) continue;
-        const extra = cWords.length - targetWords.length;
-        if (extra < bestExtra) {
-          best = c;
-          bestExtra = extra;
-        }
-      }
-      return best ?? list.find((c) => normalizeSearchText(c.name).includes(target) || target.includes(normalizeSearchText(c.name)));
-    };
-
     const items = reminders.map((r) => ({
-      catalog_item_id: findCatalog(r.item_name)?.id ?? "",
+      catalog_item_id: findCatalogItem(catalog.data, r.item_name)?.id ?? "",
       quantity: r.quantity ?? 1,
       pet_id: r.pet_id,
       free_description: null,
@@ -193,6 +217,38 @@ export default function VaccinationNew() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reminderPrefill.data, catalog.data]);
 
+  // Balcão, sem lembrete vencendo: já deixa a vacina que foi marcada lá.
+  useEffect(() => {
+    if (prefilledRef.current || !counter || !catalog.data || dueReminder.data !== null) return;
+    prefilledRef.current = true;
+    const items = counter.vaccines.flatMap((v) => {
+      const item = findCatalogItem(catalog.data, v);
+      return item ? [{ ...BLANK_ITEM, catalog_item_id: item.id }] : [];
+    });
+    if (items.length) replace(items);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dueReminder.data, catalog.data]);
+
+  /** Trocar o tutor tira os itens que vieram do lembrete do outro (senão ele seria dado como feito). */
+  const pickTutor = (id: string) => {
+    if (id !== tutorId && prefillNotes.length > 0) {
+      replace([BLANK_ITEM]);
+      setPrefillNotes([]);
+      form.setValue("separate_by_pet", false);
+    }
+    form.setValue("tutor_id", id, { shouldValidate: true });
+    if (counter && id !== tutorId) {
+      prefilledRef.current = false;
+      setCounterTutor(id);
+    }
+  };
+
+  // Um cliente só com esse telefone: já entra escolhido.
+  useEffect(() => {
+    const found = counterSearch.data;
+    if (found?.by === "phone" && found.tutors.length === 1 && !form.getValues("tutor_id")) pickTutor(found.tutors[0].id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [counterSearch.data]);
 
   const save = useMutation({
     mutationFn: async (values: Values) => {
@@ -295,6 +351,16 @@ export default function VaccinationNew() {
 
       <form className="vetvax-fade-in grid gap-6 lg:grid-cols-[minmax(0,2fr)_320px]" onSubmit={form.handleSubmit((v) => save.mutate(v), onInvalid)}>
         <div className="space-y-5">
+          {counter ? (
+            <CounterBookingNotice
+              booking={counter}
+              search={counterSearch}
+              tutorId={tutorId}
+              noReminder={dueReminder.data === null}
+              onPick={pickTutor}
+              onCreate={() => setOpenNewTutor(true)}
+            />
+          ) : null}
           {prefillNotes.length > 0 ? (
             <div className="rounded-[14px] border border-vetvax-primary-border bg-vetvax-primary-soft px-4 py-3">
               <p className="text-sm font-bold text-vetvax-primary">
@@ -317,7 +383,7 @@ export default function VaccinationNew() {
                 <Label className="vetvax-label">Tutor</Label>
                 <TutorCombobox
                   value={form.watch("tutor_id")}
-                  onChange={(id) => form.setValue("tutor_id", id, { shouldValidate: true })}
+                  onChange={pickTutor}
                   onCreateNew={() => setOpenNewTutor(true)}
                 />
                 {form.formState.errors.tutor_id && <p className="text-sm font-semibold text-destructive">⚠ {form.formState.errors.tutor_id.message}</p>}
@@ -370,7 +436,7 @@ export default function VaccinationNew() {
               <ActionButton
                 type="button"
                 emphasis="secondary"
-                onClick={() => append({ catalog_item_id: "", quantity: 1, pet_id: null, free_description: null })}
+                onClick={() => append(BLANK_ITEM)}
               >
                 <Plus className="h-4 w-4" />
                 Adicionar item
@@ -540,9 +606,10 @@ export default function VaccinationNew() {
         open={openNewTutor}
         onOpenChange={setOpenNewTutor}
         initial={null}
+        defaults={counter}
         onSaved={(id) => {
           setOpenNewTutor(false);
-          form.setValue("tutor_id", id, { shouldValidate: true });
+          pickTutor(id);
         }}
       />
     </div>
