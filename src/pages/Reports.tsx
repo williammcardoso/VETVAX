@@ -13,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { toast } from "@/hooks/use-toast";
 import VaccinationsReportTable, { type VaccinationReportRow } from "@/components/reports/VaccinationsReportTable";
 import DeleteRecordDialog from "@/components/reports/DeleteRecordDialog";
+import AddReturnDialog from "@/components/reports/AddReturnDialog";
 import PageHeader from "@/components/layout/PageHeader";
 import DataToolbar from "@/components/vetvax/DataToolbar";
 import MetricTile from "@/components/vetvax/MetricTile";
@@ -35,6 +36,7 @@ type RecordItem = {
   brand: string | null;
   lot: string | null;
   expires_on: string | null;
+  pet_id: string | null;
   pet: { name: string | null } | null;
   catalog_item: { name: string | null; category: string | null } | null;
 };
@@ -58,6 +60,7 @@ type RecordRow = {
   notes: string | null;
   created_at: string;
   tutor_id: string;
+  branch_id: string | null;
   created_by: string | null;
   tutor: {
     id: string;
@@ -76,9 +79,9 @@ type RecordRow = {
 };
 
 const SELECT =
-  "id, applied_date, next_due_date, notes, created_at, tutor_id, created_by, " +
+  "id, applied_date, next_due_date, notes, created_at, tutor_id, branch_id, created_by, " +
   "tutor:tutors(id, name, phone1, phone2, street, number, neighborhood, city, uf), " +
-  "items:vaccination_record_items(quantity, free_description, price_cents, brand, lot, expires_on, pet:pets(name), catalog_item:catalog_items(name, category)), " +
+  "items:vaccination_record_items(pet_id, quantity, free_description, price_cents, brand, lot, expires_on, pet:pets(name), catalog_item:catalog_items(name, category)), " +
   "next_reminders:reminders!reference_record_id(id, due_date, due_time, item_name, quantity, status, notes, is_active, pet:pets(name)), " +
   "resolved:reminders!reference_reminder_id(due_date, item_name)";
 
@@ -224,6 +227,7 @@ async function fetchReport(range: { from: string; to: string }) {
       name: String(it.catalog_item?.name ?? "").trim() || "Item removido",
       category: it.catalog_item?.category ?? "other",
       quantity: it.quantity ?? 1,
+      pet_id: it.pet_id,
       pet_name: it.pet?.name ?? null,
       brand: it.brand?.trim() || null,
       lot: it.lot?.trim() || null,
@@ -240,6 +244,7 @@ async function fetchReport(range: { from: string; to: string }) {
       registered_at: r.created_at,
       next_due_date: r.next_due_date,
       tutor_id: r.tutor_id ?? "",
+      branch_id: r.branch_id,
       tutor_name: r.tutor?.name ?? "—",
       tutor_phone1: r.tutor?.phone1 ?? null,
       tutor_phone2: r.tutor?.phone2 ?? null,
@@ -313,6 +318,7 @@ export default function Reports() {
 
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteRow, setDeleteRow] = useState<VaccinationReportRow | null>(null);
+  const [returnRow, setReturnRow] = useState<VaccinationReportRow | null>(null);
 
   const count = filtered.length;
   const totalPages = Math.max(1, Math.ceil(count / pageSize));
@@ -424,6 +430,7 @@ export default function Reports() {
           rows={pagedRows}
           totalCount={count}
           onExport={() => exportReportCsv(filtered)}
+          onAddReturn={setReturnRow}
           onDelete={(r) => {
             setDeleteRow(r);
             setDeleteOpen(true);
@@ -438,6 +445,16 @@ export default function Reports() {
           </div>
         ) : null}
       </section>
+
+      <AddReturnDialog
+        row={returnRow}
+        onOpenChange={(v) => {
+          if (!v) setReturnRow(null);
+        }}
+        onSaved={async () => {
+          await qc.invalidateQueries({ queryKey: ["reports", "vaccinations"] });
+        }}
+      />
 
       <DeleteRecordDialog
         open={deleteOpen}

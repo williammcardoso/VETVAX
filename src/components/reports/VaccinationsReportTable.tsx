@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { Bell, ClipboardList, FileDown, MapPin, Phone, Trash2, User } from "lucide-react";
+import { Bell, CalendarPlus, ClipboardList, FileDown, MapPin, Phone, Trash2, User } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { dayjs, formatDateBr, formatTimeShort } from "@/lib/datetime";
@@ -14,6 +14,7 @@ export type ReportItem = {
   name: string;
   category: string;
   quantity: number;
+  pet_id: string | null;
   pet_name: string | null;
   brand: string | null;
   lot: string | null;
@@ -39,6 +40,7 @@ export type VaccinationReportRow = {
   registered_at: string;
   next_due_date: string | null;
   tutor_id: string;
+  branch_id: string | null;
   tutor_name: string;
   tutor_phone1: string | null;
   tutor_phone2: string | null;
@@ -88,12 +90,14 @@ export default function VaccinationsReportTable({
   loading,
   onExport,
   onDelete,
+  onAddReturn,
   totalCount,
 }: {
   rows: VaccinationReportRow[];
   loading: boolean;
   onExport: (rows: VaccinationReportRow[]) => void;
   onDelete: (row: VaccinationReportRow) => void;
+  onAddReturn: (row: VaccinationReportRow) => void;
   totalCount?: number;
 }) {
   const empty = !loading && rows.length === 0;
@@ -240,6 +244,10 @@ export default function VaccinationsReportTable({
                     })}
                   </ul>
                 )}
+                <Button variant="outline" size="sm" className="mt-2" onClick={() => onAddReturn(r)}>
+                  <CalendarPlus className="mr-1.5 h-3.5 w-3.5" />
+                  Adicionar retorno
+                </Button>
               </section>
             </div>
           </article>
